@@ -4,6 +4,7 @@
 #include "Scene.hpp"
 
 #pragma once
+#include "LightField.hpp"
 struct hit_payload
 {
     float tNear;
@@ -15,7 +16,7 @@ struct hit_payload
 class Renderer
 {
 public:
-    void Render(const Scene& scene);
+    LightField Render(const Scene& scene);
 
 private:
 };

@@ -6,11 +6,15 @@
 #include "Scene.hpp"
 #include "Vector.hpp"
 #include "global.hpp"
+#include "LightField.hpp"
 #include "Renderer.hpp"
 #include <atomic>
 #include <thread>
 #include <mutex>
 #include <vector>
+#include <stdexcept>
+#include <string>
+
 
 inline float deg2rad(const float& deg) { return deg * M_PI / 180.0; }
 
@@ -22,8 +26,8 @@ const int spp = 64;    // change the spp value to change sample ammount
 
 // The main render function. This where we iterate over all pixels in the image,
 // generate primary rays and cast these rays into the scene. The content of the
-// framebuffer is saved to a file.
-void Renderer::Render(const Scene& scene)
+// linear light field is returned for persistence by the caller.
+LightField Renderer::Render(const Scene& scene)
 {
 
     float scale = tan(deg2rad(scene.fov * 0.5));
@@ -40,8 +44,10 @@ void Renderer::Render(const Scene& scene)
 
     for (int v = 0; v < cameraGridSize; ++v) {
         for (int u = 0; u < cameraGridSize; ++u) {
-            float offsetX = (u - cameraGridSize / 2) * spacing;
-            float offsetY = (v - cameraGridSize / 2) * spacing;
+
+            float center = (cameraGridSize - 1) / 2.0f;
+            float offsetX = (u - center) * spacing;
+            float offsetY = (v - center) * spacing;
 
             Vector3f cameraPos =
                 eye_pos + Vector3f(offsetX, offsetY, 0);
@@ -86,7 +92,7 @@ void Renderer::Render(const Scene& scene)
 
             std::lock_guard<std::mutex> lock(progressMutex);
             ++completedRows;
-            UpdateProgress(completedRows / float(scene.height) * cameras);
+            UpdateProgress(completedRows / (float(scene.height) * cameras));
             }
         };
 
@@ -106,27 +112,6 @@ void Renderer::Render(const Scene& scene)
     };
 
 
-    // save framebuffer to file
-    for (int cameraIndex = 0; cameraIndex < cameras; ++cameraIndex) {
-
-        std::string filename = "view_" + std::to_string(cameraIndex) + ".ppm";
-        FILE* fp = fopen(filename.c_str(), "wb");
-
-        (void)fprintf(fp, "P6\n%d %d\n255\n", scene.width, scene.height);
-
-        for (auto i = 0; i < scene.height * scene.width; ++i) {
-
-
-            int index = cameraIndex * pixelsPerView + i;
-
-            static unsigned char color[3];
-            color[0] = (unsigned char)(255 * std::pow(clamp(0, 1, lightField[index].x), 0.6f));
-            color[1] = (unsigned char)(255 * std::pow(clamp(0, 1, lightField[index].y), 0.6f));
-            color[2] = (unsigned char)(255 * std::pow(clamp(0, 1, lightField[index].z), 0.6f));
-            fwrite(color, 1, 3, fp);
-        }
-        fclose(fp);  
-        std::cout << "Saved: " << filename << "\n";
-    }
-  
+    return {scene.width, scene.height, cameraGridSize, spacing,
+            static_cast<float>(scene.fov), std::move(lightField)};
 }

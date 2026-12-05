@@ -1,11 +1,27 @@
-cmake_minimum_required(VERSION 3.10)
-project(RayTracing)
+cmake_minimum_required(VERSION 3.12)
+
+project(LumenRenderer LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-add_executable(RayTracing main.cpp Object.hpp Vector.cpp Vector.hpp Sphere.hpp global.hpp Triangle.hpp Scene.cpp
-        Scene.hpp Light.hpp AreaLight.hpp BVH.cpp BVH.hpp Bounds3.hpp Ray.hpp Material.hpp Intersection.hpp
-        Renderer.cpp Renderer.hpp)
-        
+# Automatically collect C++ source files
+file(GLOB SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.cpp"
+)
+
+# Optional: include headers for IDE organization
+file(GLOB HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/*.hpp"
+)
+
+add_executable(LumenRenderer
+    ${SOURCES}
+    ${HEADERS}
+)
+
 find_package(Threads REQUIRED)
-target_link_libraries(RayTracing PRIVATE Threads::Threads)
+
+target_link_libraries(LumenRenderer
+    PRIVATE Threads::Threads
+)
