@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <algorithm>
 #include <stdexcept>
+#include "Vector.hpp"
 #include "global.hpp"
 
 std::vector<Vector3f> refocus(
@@ -65,27 +67,33 @@ std::vector<Vector3f> refocus(
                         (2.0f * focusDepth * scale);
 
                     // Coordinates in the current sub-aperture image
-                    float roundedX = std::round(i + shiftX);
-                    float roundedY = std::round(j + shiftY);
-                    if (!std::isfinite(roundedX) || !std::isfinite(roundedY) ||
-                        roundedX < 0 || roundedX >= width ||
-                        roundedY < 0 || roundedY >= height)
+                    float sampleX = i + shiftX;
+                    float sampleY = j + shiftY;
+
+                    if (!std::isfinite(sampleX) || !std::isfinite(sampleY) ||
+                        sampleX < 0 || sampleX > width - 1||
+                        sampleY < 0 || sampleY > height - 1)
                         continue;
-                    int sampleX = static_cast<int>(roundedX);
-                    int sampleY = static_cast<int>(roundedY);
 
-                    if (sampleX < 0 || sampleX >= width ||
-                        sampleY < 0 || sampleY >= height) {
-                        continue;
-                    }
+                    int x0 = std::floor(sampleX);            //采样点左上角横坐标
+                    int x1 = std::min(x0 + 1,width - 1);  //采样点右上角横坐标
+                    int y0 = std::floor(sampleY);           //采样点左上角纵坐标
+                    int y1 = std::min(y0 + 1,height - 1);//采样点左下角纵坐标
 
-                    int cameraIndex = v * gridSize + u;
+                    int viewStart = (v * gridSize + u)* pixelsPerView;
+                        
+                    Vector3f topLeft = lightField[viewStart + y0 * width + x0];
+                    Vector3f topRight = lightField[viewStart + y0 * width + x1];
+                    Vector3f botLeft = lightField[viewStart + y1 * width + x0];
+                    Vector3f botRight = lightField[viewStart + y1 * width + x1];
 
-                    int index =
-                        cameraIndex * pixelsPerView
-                        + sampleY * width + sampleX;
+                    float tx = sampleX - x0;    //tx ty得到比例
+                    float ty = sampleY - y0;
 
-                    sum += lightField[index];
+                    Vector3f Top = (1 - tx) * topLeft + tx * topRight;
+                    Vector3f Bot = (1 - tx) * botLeft + tx * botRight;                    
+
+                    sum += (1 - ty) * Top + ty * Bot;
                     ++validSamples;
                 }
             }

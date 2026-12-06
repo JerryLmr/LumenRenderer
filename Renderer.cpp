@@ -20,9 +20,9 @@ inline float deg2rad(const float& deg) { return deg * M_PI / 180.0; }
 
 const float EPSILON = 0.00001;
 
-const int cameraGridSize = 3; // cameras = cameraGridSize * cameraGridSize
-const float spacing = 4.0f;   // camera space
-const int spp = 64;    // change the spp value to change sample ammount
+const int cameraGridSize = 7; // cameras = cameraGridSize * cameraGridSize
+const float spacing = 16.0f;   // camera space
+const int spp = 16;    // change the spp value to change sample ammount
 
 // The main render function. This where we iterate over all pixels in the image,
 // generate primary rays and cast these rays into the scene. The content of the
