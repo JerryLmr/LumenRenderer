@@ -1,6 +1,9 @@
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <glad/gl.h>
+#include "imgui.h"
+#include "backends/imgui_impl_glfw.h"
+#include "backends/imgui_impl_opengl3.h"
 
 #include <iostream>
 
@@ -34,10 +37,38 @@ int main()
     }
 
     glfwSwapInterval(1);
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+
+    ImGui::StyleColorsDark();
+
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
 
     while (!glfwWindowShouldClose(window)) {
         glfwPollEvents();
 
+        // 1. Start a new ImGui frame
+        ImGui_ImplOpenGL3_NewFrame();
+        ImGui_ImplGlfw_NewFrame();
+        ImGui::NewFrame();
+
+        // 2. Build the UI
+        ImGui::Begin("LumenRenderer Controls");
+
+        ImGui::Text("Milestone A - GUI Test");
+
+        static float value = 0.5f;
+        ImGui::SliderFloat("Test Value", &value, 0.0f, 1.0f);
+
+        ImGui::Text("Current value: %.2f", value);
+
+        ImGui::End();
+
+        // 3. Generate ImGui draw data
+        ImGui::Render();
+
+        // 4. Clear the framebuffer
         int width, height;
         glfwGetFramebufferSize(window, &width, &height);
         glViewport(0, 0, width, height);
@@ -45,6 +76,10 @@ int main()
         glClearColor(0.15f, 0.25f, 0.35f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
 
+        // 5. Draw ImGui using OpenGL
+        ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+
+        // 6. Display the frame
         glfwSwapBuffers(window);
     }
 
