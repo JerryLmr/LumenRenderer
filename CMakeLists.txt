@@ -31,10 +31,10 @@ option(LUMEN_BUILD_GUI "Build the GUI application" OFF)
 if(LUMEN_BUILD_GUI)
     find_package(glfw3 REQUIRED)
 
-    add_executable(LumenRendererGUI gui/main.cpp LightField.cpp Refocusing.cpp)
+    add_executable(LumenRendererGUI gui/main.cpp gui/RefocusWorker.cpp LightField.cpp Refocusing.cpp)
     target_include_directories(LumenRendererGUI PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 
-    target_link_libraries(LumenRendererGUI PRIVATE glfw)
+    target_link_libraries(LumenRendererGUI PRIVATE glfw Threads::Threads)
 
     add_library(glad STATIC external/glad/src/gl.c)
     target_include_directories(glad PUBLIC

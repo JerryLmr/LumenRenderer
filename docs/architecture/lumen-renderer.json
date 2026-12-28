@@ -8,7 +8,7 @@
     "quality_profile": "showcase",
     "repository": {
       "url": "https://github.com/JerryLmr/LumenRenderer.git",
-      "revision": "9eeae1635a1aa065bff89b179294ce3ea6bb9f41"
+      "revision": "26fda3d33b12a7b0a078fbaf1e4794e27e110441"
     },
     "legend": {
       "entries": {
@@ -52,14 +52,17 @@
       },
       {
         "id": "interface",
-        "label": "GUI · 绘制测试面板",
+        "label": "GUI · 异步重聚焦",
         "focus": [
           "gui",
           "glfw",
           "imgui",
-          "opengl"
+          "opengl",
+          "binary",
+          "worker",
+          "refocusing"
         ],
-        "note": "仅在 LUMEN_BUILD_GUI=ON 时构建。GLFW 轮询事件，Dear ImGui 生成绘制数据，OpenGL3 后端绘制，GLFW 交换缓冲区。"
+        "note": "首次同步预览。工作区 D 由 RefocusWorker 合并请求，主线程逐帧取图并上传纹理。"
       }
     ]
   },
@@ -263,22 +266,17 @@
       "type": "frontend",
       "label": "LumenRendererGUI",
       "sublabel": "gui/main.cpp · main()",
-      "explanation": "CMake 默认关闭 LUMEN_BUILD_GUI。启用后，GUI 可执行目标只编译 gui/main.cpp，链接 glfw、glad 和 imgui。main() 创建窗口并绑定 OpenGL 上下文，加载函数后初始化 Dear ImGui 和两个后端。\n\n每帧先轮询事件、开始新帧并构建测试面板，再生成绘制数据、清屏、绘制和交换缓冲区。当前入口没有加载光场或调用 refocus()。",
+      "explanation": "启用 LUMEN_BUILD_GUI 后，main() 加载 lightfield.bin，同步生成深度 800 的首张图。工作区 D 在光场之后构造 Worker，滑块变化时调用 request()，每帧调用 tryTakeResult()。",
       "sources": [
+        {
+          "path": "gui/main.cpp",
+          "line": 151,
+          "end_line": 166
+        },
         {
           "path": "CMakeLists.txt",
           "line": 29,
           "end_line": 63
-        },
-        {
-          "path": "gui/main.cpp",
-          "line": 10,
-          "end_line": 46
-        },
-        {
-          "path": "gui/main.cpp",
-          "line": 48,
-          "end_line": 89
         }
       ],
       "pos": [
@@ -291,17 +289,17 @@
       "type": "external",
       "label": "GLFW",
       "sublabel": "窗口、事件与换帧",
-      "explanation": "gui/main.cpp 调用 glfwInit()，请求 OpenGL 3.3 Core，以 glfwCreateWindow() 创建 800 × 600 窗口，再用 glfwMakeContextCurrent() 绑定上下文。glfwGetProcAddress 供 GLAD 加载函数。\n\nglfwWindowShouldClose() 控制循环。每帧调用 glfwPollEvents()、glfwGetFramebufferSize() 和 glfwSwapBuffers()。退出时依次调用 glfwDestroyWindow() 和 glfwTerminate()。",
+      "explanation": "GLFW 创建窗口和 OpenGL 上下文。主循环轮询事件并交换缓冲区。退出时销毁窗口，终止 GLFW。",
       "sources": [
         {
           "path": "gui/main.cpp",
-          "line": 12,
-          "end_line": 49
+          "line": 115,
+          "end_line": 140
         },
         {
           "path": "gui/main.cpp",
-          "line": 71,
-          "end_line": 88
+          "line": 226,
+          "end_line": 238
         },
         {
           "path": "CMakeLists.txt",
@@ -318,18 +316,13 @@
       "id": "imgui",
       "type": "external",
       "label": "Dear ImGui",
-      "sublabel": "SliderFloat() · Render()",
-      "explanation": "gui/main.cpp 调用 ImGui::CreateContext()，并通过 ImGui_ImplGlfw_InitForOpenGL() 和 ImGui_ImplOpenGL3_Init() 初始化两个后端。后端的 NewFrame() 调用先于 ImGui::NewFrame()。\n\nImGui::SliderFloat() 只修改范围为 0 到 1 的 Test Value。ImGui::Render() 生成面板绘制数据。当前退出路径未显式关闭两个 ImGui 后端或销毁 ImGui 上下文。",
+      "sublabel": "焦深滑块与图像预览",
+      "explanation": "drawWorkspace() 用 ImGui::Image() 按比例显示纹理。SliderFloat() 改变焦深时返回 true，主循环据此提交请求。",
       "sources": [
         {
           "path": "gui/main.cpp",
-          "line": 40,
-          "end_line": 69
-        },
-        {
-          "path": "gui/main.cpp",
-          "line": 79,
-          "end_line": 89
+          "line": 68,
+          "end_line": 95
         },
         {
           "path": "CMakeLists.txt",
@@ -347,27 +340,50 @@
       "type": "external",
       "label": "OpenGL 3.3 Core",
       "sublabel": "GLAD · OpenGL3 后端",
-      "explanation": "gui/main.cpp 在上下文生效后调用 gladLoadGL(glfwGetProcAddress)。加载失败时销毁窗口并终止 GLFW。\n\n每帧根据实际 framebuffer 尺寸调用 glViewport()，用 glClearColor() 和 glClear() 清屏。main() 把 ImGui::GetDrawData() 交给 ImGui_ImplOpenGL3_RenderDrawData()。此处绘制的是界面，尚未上传重聚焦图像纹理。",
+      "explanation": "主线程用 convertToRGB8() 裁剪颜色、取 0.6 次幂并量化。glTexImage2D() 初始化纹理，glTexSubImage2D() 更新像素。退出前释放纹理。",
       "sources": [
         {
           "path": "gui/main.cpp",
-          "line": 17,
-          "end_line": 39
+          "line": 13,
+          "end_line": 19
         },
         {
           "path": "gui/main.cpp",
-          "line": 69,
-          "end_line": 83
+          "line": 174,
+          "end_line": 194
         },
         {
-          "path": "CMakeLists.txt",
-          "line": 37,
-          "end_line": 62
+          "path": "gui/main.cpp",
+          "line": 209,
+          "end_line": 213
         }
       ],
       "pos": [
         870,
         404
+      ]
+    },
+    {
+      "id": "worker",
+      "label": "RefocusWorker",
+      "type": "backend",
+      "pos": [
+        1150,
+        520
+      ],
+      "sublabel": "工作区 D · 后台线程",
+      "explanation": "未提交的 gui/RefocusWorker.cpp 中，run() 等待新请求或停止信号，只取最新深度。锁外调用 refocus()，算完丢弃过时结果，移动移交有效图像和耗时。析构时唤醒并 join，随后光场才销毁。源码链接指向共用计算函数。",
+      "sources": [
+        {
+          "path": "Refocusing.cpp",
+          "line": 10,
+          "end_line": 39
+        },
+        {
+          "path": "Refocusing.cpp",
+          "line": 42,
+          "end_line": 109
+        }
       ]
     }
   ],
@@ -385,12 +401,13 @@
     },
     {
       "kind": "region",
-      "label": "GUI · 可选构建 · Milestone A",
+      "label": "GUI · 异步预览（工作区 D）",
       "wraps": [
         "gui",
         "glfw",
         "imgui",
-        "opengl"
+        "opengl",
+        "worker"
       ]
     }
   ],
@@ -472,34 +489,55 @@
       "from": "gui",
       "to": "opengl",
       "label": "清屏并提交绘制数据"
+    },
+    {
+      "id": "binary-to-gui",
+      "to": "gui",
+      "label": "加载光场",
+      "from": "binary"
+    },
+    {
+      "id": "gui-to-worker",
+      "to": "worker",
+      "label": "最新深度",
+      "from": "gui"
+    },
+    {
+      "id": "worker-to-gui",
+      "to": "gui",
+      "label": "图像与耗时",
+      "from": "worker"
+    },
+    {
+      "id": "worker-to-refocusing",
+      "to": "refocusing",
+      "label": "调用重聚焦",
+      "from": "worker"
     }
   ],
   "cards": [
     {
       "dot": "emerald",
-      "title": "A · 用户报告已完成",
+      "title": "源码范围",
       "items": [
-        "GLFW 窗口与 Dear ImGui 测试面板已接通。",
-        "Test Value 只更新面板数值，GUI 尚未读取光场。",
-        "图中连线依据源码 9eeae16，点击节点可查看函数与行号。"
+        "链接对应 26fda3d。",
+        "D 根据未提交的 GUI 与 Worker 源码绘制。"
       ]
     },
     {
       "dot": "amber",
-      "title": "B · 进行中，尚未接入 GUI",
+      "title": "预览与交互",
       "items": [
-        "目标为启动时加载光场，以固定深度重聚焦一次。",
-        "按 savePPM() 的规则转为 RGB8，上传 OpenGL 纹理，用 ImGui::Image() 显示。",
-        "验收时用同一光场和深度，对照 CLI 输出的颜色、方向和宽高比。"
+        "首次预览同步计算。",
+        "滑块提交最新深度，等待期间保留上次图像。"
       ]
     },
     {
       "dot": "slate",
-      "title": "C / D · 尚未实现",
+      "title": "D · 已完成",
       "items": [
-        "C 待开始。焦深滑块变化时同步重算并更新纹理。",
-        "D 仅在 C 实测出现明显卡顿时启动，计划由工作线程处理最新请求。",
-        "里程碑状态取自工作区 docs/ROADMAP.md。"
+        "用户确认拖动更顺滑。",
+        "模拟拖动后最终纹理与深度 1500 的 CLI 输出一致。"
       ]
     }
   ]

@@ -1,3 +1,4 @@
+#include "gui/RefocusWorker.hpp"
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
 #include <glad/gl.h>
@@ -9,7 +10,6 @@
 #include "global.hpp"
 #include <algorithm>
 #include <chrono>
-
 #include <iostream>
 void convertToRGB8(const std::vector<Vector3f>& image, std::vector<unsigned char>& rgb) {
     for (std::size_t i = 0; i < image.size(); i++) {
@@ -149,6 +149,7 @@ int main(int argc, char** argv)
     ImGui_ImplOpenGL3_Init("#version 330");
 
     const auto field = loadLightField("lightfield.bin");
+    RefocusWorker worker(field);
     float focusDepth = 800.0f;
     double refocusTimeMs = 0;
     const auto timedRefocus = [&]() {
@@ -205,7 +206,10 @@ int main(int argc, char** argv)
         ImGui::NewFrame();
 
         if (drawWorkspace(field, texture, focusDepth, refocusTimeMs)) {
-            image = timedRefocus();
+            worker.request(focusDepth);
+        }
+    
+        if (worker.tryTakeResult(image, refocusTimeMs)) {
             convertToRGB8(image, rgb);
             glBindTexture(GL_TEXTURE_2D, texture);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, field.width, field.height,
