@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "receiptId": "44073194-3678-4e62-966f-ea61fd6974a8",
+  "status": "current",
+  "command": "deliver",
+  "type": "architecture",
+  "input": "/home/jerrylmr/githubRepository/LumenRenderer/docs/architecture/lumen-renderer.json",
+  "output": "/home/jerrylmr/githubRepository/LumenRenderer/docs/architecture/lumen-renderer.html",
+  "specification": {
+    "sha256": "fee446dfa2b145059e689c5390766034e1617b6f7729b881605418565a263bca",
+    "bytes": 14886
+  },
+  "artifact": {
+    "sha256": "106f36f58b41dc3e146a6a304aefb119de7526409d3b373c4ea827aafda95cc1",
+    "bytes": 980951
+  }
+}

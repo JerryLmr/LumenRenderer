@@ -1,0 +1,544 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "LumenRenderer · 光场渲染、离线重聚焦与 GUI",
+    "locale": "zh-CN",
+    "output": "docs/architecture/lumen-renderer.html",
+    "quality_profile": "showcase",
+    "repository": {
+      "url": "https://github.com/JerryLmr/LumenRenderer.git",
+      "revision": "26fda3d33b12a7b0a078fbaf1e4794e27e110441"
+    },
+    "legend": {
+      "entries": {
+        "frontend": {
+          "label": "程序入口"
+        },
+        "backend": {
+          "label": "CPU 计算"
+        },
+        "database": {
+          "label": "文件与读写函数"
+        },
+        "external": {
+          "label": "窗口与绘制接口"
+        }
+      }
+    },
+    "views": [
+      {
+        "id": "capture",
+        "label": "render · 生成光场",
+        "focus": [
+          "render",
+          "camera",
+          "tracer",
+          "binary",
+          "ppm"
+        ],
+        "note": "从 main.cpp 的 render 分支开始。CPU 逐视角采样，先保存浮点光场，再从同一缓冲区导出各视角 PPM。"
+      },
+      {
+        "id": "focus",
+        "label": "refocus · 合成图像",
+        "focus": [
+          "binary",
+          "offline",
+          "refocusing",
+          "ppm"
+        ],
+        "note": "另一次 CLI 调用读取二进制光场。改变 depth 即可重算一张图，无需重新追踪光线，也无需读取视角 PPM。"
+      },
+      {
+        "id": "interface",
+        "label": "GUI · 异步重聚焦",
+        "focus": [
+          "gui",
+          "glfw",
+          "imgui",
+          "opengl",
+          "binary",
+          "worker",
+          "refocusing"
+        ],
+        "note": "首次同步预览。工作区 D 由 RefocusWorker 合并请求，主线程逐帧取图并上传纹理。"
+      }
+    ]
+  },
+  "layout": {
+    "mode": "auto"
+  },
+  "components": [
+    {
+      "id": "render",
+      "type": "frontend",
+      "label": "CLI · render",
+      "sublabel": "main.cpp · main()",
+      "explanation": "LumenRenderer 默认构建，链接 Threads。render 分支以 784 × 784 为默认分辨率，允许指定输出路径和宽高。main() 加载 Cornell Box 网格、调用 Scene::buildBVH()，再调用 Renderer::Render(scene)。拿到 LightField 后先调用 saveLightField()，再逐视角把 pixels 中的起始指针传给 savePPM()。这两个输出共用同一份浮点数据。",
+      "sources": [
+        {
+          "path": "CMakeLists.txt",
+          "line": 5,
+          "end_line": 27
+        },
+        {
+          "path": "main.cpp",
+          "line": 35,
+          "end_line": 86
+        },
+        {
+          "path": "Scene.cpp",
+          "line": 11,
+          "end_line": 19
+        }
+      ],
+      "pos": [
+        544,
+        164
+      ]
+    },
+    {
+      "id": "camera",
+      "type": "backend",
+      "label": "Light Field Camera",
+      "sublabel": "Renderer::Render()",
+      "explanation": "相机阵列在 Renderer.cpp 的 Renderer::Render() 中生成。当前网格为 7 × 7，间距为 16。相机依次渲染，每台相机的工作线程按行领取任务，并在下一视角开始前 join。每个像素累加 16 次 Scene::castRay() 的结果并取平均。\n\nLightField.hpp 定义返回值。pixels 按视角、行、列连续排列，索引为 ((v × gridSize + u) × height + j) × width + i。宽、高、网格边长、间距和 fov 随像素一起返回。",
+      "sources": [
+        {
+          "path": "Renderer.cpp",
+          "line": 23,
+          "end_line": 60
+        },
+        {
+          "path": "Renderer.cpp",
+          "line": 62,
+          "end_line": 117
+        },
+        {
+          "path": "LightField.hpp",
+          "line": 7,
+          "end_line": 20
+        }
+      ],
+      "pos": [
+        258,
+        164
+      ]
+    },
+    {
+      "id": "tracer",
+      "type": "backend",
+      "label": "Path Tracer",
+      "sublabel": "Scene::castRay()",
+      "explanation": "Scene.cpp 的 Scene::castRay() 通过 intersect() 调用 BVHAccel::Intersect()。光线未命中时返回黑色，命中发光表面时直接返回自发光。普通表面通过 sampleLight() 采样光源，用阴影射线检查可见性并计算直接光。\n\nRussian Roulette 通过后才采样反弹方向。下一次命中非发光表面且 PDF 为正时，递归计算间接光。函数把直接光与间接光相加，返回单次采样的 Vector3f。",
+      "sources": [
+        {
+          "path": "Scene.cpp",
+          "line": 11,
+          "end_line": 40
+        },
+        {
+          "path": "Scene.cpp",
+          "line": 63,
+          "end_line": 116
+        },
+        {
+          "path": "BVH.cpp",
+          "line": 99,
+          "end_line": 133
+        }
+      ],
+      "pos": [
+        40,
+        164
+      ]
+    },
+    {
+      "id": "binary",
+      "type": "database",
+      "label": "lightfield.bin",
+      "sublabel": "浮点光场 · RGB32F",
+      "explanation": "默认文件名可由 CLI 参数覆盖。LightField.cpp 的 saveLightField() 依次写入 32 字节文件头和每像素 12 字节的 RGB。文件头包含 LUMENLF 标识、版本 1、宽高、gridSize、spacing、fov。所有视角均保留浮点值。\n\nloadLightField() 检查标识、版本、元数据、文件长度和 RGB 有限性，将数据恢复为 LightField。pixelCount() 限制像素数据最多 512 MiB。",
+      "sources": [
+        {
+          "path": "LightField.cpp",
+          "line": 11,
+          "end_line": 34
+        },
+        {
+          "path": "LightField.cpp",
+          "line": 52,
+          "end_line": 96
+        },
+        {
+          "path": "LightField.cpp",
+          "line": 98,
+          "end_line": 130
+        }
+      ],
+      "pos": [
+        667,
+        40
+      ]
+    },
+    {
+      "id": "offline",
+      "type": "frontend",
+      "label": "CLI · refocus",
+      "sublabel": "main.cpp · main()",
+      "explanation": "main.cpp 先检查 depth 能否完整解析为有限正数，再调用 loadLightField()。随后把 field.pixels、宽、高、gridSize、spacing、fov 和 depth 传给 refocus()，将返回图像交给 savePPM()。输入路径和输出路径均可指定。此分支随即返回，不加载场景或构建 BVH。异常由 main() 捕获并返回 1。",
+      "sources": [
+        {
+          "path": "main.cpp",
+          "line": 16,
+          "end_line": 34
+        },
+        {
+          "path": "main.cpp",
+          "line": 95,
+          "end_line": 99
+        },
+        {
+          "path": "CMakeLists.txt",
+          "line": 8,
+          "end_line": 27
+        }
+      ],
+      "pos": [
+        798,
+        164
+      ]
+    },
+    {
+      "id": "refocusing",
+      "type": "backend",
+      "label": "Refocusing",
+      "sublabel": "refocus() · 双线性插值",
+      "explanation": "Refocusing.cpp 的 refocus() 接收内存中的光场，检查参数和缓冲区长度。对每个输出像素，它根据相机偏移、fov、宽高比和 focusDepth 算出各视角的采样位置。采样点越界或坐标非有限时跳过该视角。\n\n函数对四个邻近像素做双线性插值，再按有效样本数求平均，返回 width × height 个 Vector3f。CLI 入口负责文件读写。",
+      "sources": [
+        {
+          "path": "Refocusing.cpp",
+          "line": 10,
+          "end_line": 39
+        },
+        {
+          "path": "Refocusing.cpp",
+          "line": 42,
+          "end_line": 109
+        }
+      ],
+      "pos": [
+        1042,
+        164
+      ]
+    },
+    {
+      "id": "ppm",
+      "type": "database",
+      "label": "PPM 图像",
+      "sublabel": "savePPM() · RGB8",
+      "explanation": "LightField.cpp 的 savePPM() 接收一张图像的像素指针。它写入 P6 文件头，将每个通道裁剪到 [0, 1]，取 0.6 次幂，乘 255 后转为 unsigned char。\n\nrender 对当前 49 个视角分别输出 view_0.ppm 到 view_48.ppm。refocus 默认输出一张 refocused.ppm。量化只发生在写 PPM 时，二进制光场保留原始精度。",
+      "sources": [
+        {
+          "path": "LightField.cpp",
+          "line": 132,
+          "end_line": 144
+        },
+        {
+          "path": "main.cpp",
+          "line": 27,
+          "end_line": 33
+        },
+        {
+          "path": "main.cpp",
+          "line": 80,
+          "end_line": 86
+        }
+      ],
+      "pos": [
+        667,
+        288
+      ]
+    },
+    {
+      "id": "gui",
+      "type": "frontend",
+      "label": "LumenRendererGUI",
+      "sublabel": "gui/main.cpp · main()",
+      "explanation": "启用 LUMEN_BUILD_GUI 后，main() 加载 lightfield.bin，同步生成深度 800 的首张图。工作区 D 在光场之后构造 Worker，滑块变化时调用 request()，每帧调用 tryTakeResult()。",
+      "sources": [
+        {
+          "path": "gui/main.cpp",
+          "line": 151,
+          "end_line": 166
+        },
+        {
+          "path": "CMakeLists.txt",
+          "line": 29,
+          "end_line": 63
+        }
+      ],
+      "pos": [
+        520,
+        404
+      ]
+    },
+    {
+      "id": "glfw",
+      "type": "external",
+      "label": "GLFW",
+      "sublabel": "窗口、事件与换帧",
+      "explanation": "GLFW 创建窗口和 OpenGL 上下文。主循环轮询事件并交换缓冲区。退出时销毁窗口，终止 GLFW。",
+      "sources": [
+        {
+          "path": "gui/main.cpp",
+          "line": 115,
+          "end_line": 140
+        },
+        {
+          "path": "gui/main.cpp",
+          "line": 226,
+          "end_line": 238
+        },
+        {
+          "path": "CMakeLists.txt",
+          "line": 29,
+          "end_line": 35
+        }
+      ],
+      "pos": [
+        154,
+        404
+      ]
+    },
+    {
+      "id": "imgui",
+      "type": "external",
+      "label": "Dear ImGui",
+      "sublabel": "焦深滑块与图像预览",
+      "explanation": "drawWorkspace() 用 ImGui::Image() 按比例显示纹理。SliderFloat() 改变焦深时返回 true，主循环据此提交请求。",
+      "sources": [
+        {
+          "path": "gui/main.cpp",
+          "line": 68,
+          "end_line": 95
+        },
+        {
+          "path": "CMakeLists.txt",
+          "line": 42,
+          "end_line": 61
+        }
+      ],
+      "pos": [
+        516,
+        520
+      ]
+    },
+    {
+      "id": "opengl",
+      "type": "external",
+      "label": "OpenGL 3.3 Core",
+      "sublabel": "GLAD · OpenGL3 后端",
+      "explanation": "主线程用 convertToRGB8() 裁剪颜色、取 0.6 次幂并量化。glTexImage2D() 初始化纹理，glTexSubImage2D() 更新像素。退出前释放纹理。",
+      "sources": [
+        {
+          "path": "gui/main.cpp",
+          "line": 13,
+          "end_line": 19
+        },
+        {
+          "path": "gui/main.cpp",
+          "line": 174,
+          "end_line": 194
+        },
+        {
+          "path": "gui/main.cpp",
+          "line": 209,
+          "end_line": 213
+        }
+      ],
+      "pos": [
+        870,
+        404
+      ]
+    },
+    {
+      "id": "worker",
+      "label": "RefocusWorker",
+      "type": "backend",
+      "pos": [
+        1150,
+        520
+      ],
+      "sublabel": "工作区 D · 后台线程",
+      "explanation": "未提交的 gui/RefocusWorker.cpp 中，run() 等待新请求或停止信号，只取最新深度。锁外调用 refocus()，算完丢弃过时结果，移动移交有效图像和耗时。析构时唤醒并 join，随后光场才销毁。源码链接指向共用计算函数。",
+      "sources": [
+        {
+          "path": "Refocusing.cpp",
+          "line": 10,
+          "end_line": 39
+        },
+        {
+          "path": "Refocusing.cpp",
+          "line": 42,
+          "end_line": 109
+        }
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "CLI · 已实现",
+      "wraps": [
+        "render",
+        "camera",
+        "tracer",
+        "offline",
+        "refocusing"
+      ]
+    },
+    {
+      "kind": "region",
+      "label": "GUI · 异步预览（工作区 D）",
+      "wraps": [
+        "gui",
+        "glfw",
+        "imgui",
+        "opengl",
+        "worker"
+      ]
+    }
+  ],
+  "connections": [
+    {
+      "id": "render-to-camera",
+      "from": "render",
+      "to": "camera",
+      "label": "传入场景"
+    },
+    {
+      "id": "camera-to-tracer",
+      "from": "camera",
+      "to": "tracer",
+      "label": "主光线"
+    },
+    {
+      "id": "tracer-to-camera",
+      "from": "tracer",
+      "to": "camera",
+      "label": "采样 RGB"
+    },
+    {
+      "id": "camera-to-render",
+      "from": "camera",
+      "to": "render",
+      "label": "LightField"
+    },
+    {
+      "id": "render-to-binary",
+      "from": "render",
+      "to": "binary",
+      "label": "写入光场"
+    },
+    {
+      "id": "render-to-ppm",
+      "from": "render",
+      "to": "ppm",
+      "label": "逐视角导出"
+    },
+    {
+      "id": "binary-to-offline",
+      "from": "binary",
+      "to": "offline",
+      "label": "加载光场"
+    },
+    {
+      "id": "offline-to-refocusing",
+      "from": "offline",
+      "to": "refocusing",
+      "label": "光场与深度"
+    },
+    {
+      "id": "refocusing-to-offline",
+      "from": "refocusing",
+      "to": "offline",
+      "label": "单张浮点图"
+    },
+    {
+      "id": "offline-to-ppm",
+      "from": "offline",
+      "to": "ppm",
+      "label": "导出合成图"
+    },
+    {
+      "id": "gui-to-glfw",
+      "from": "gui",
+      "to": "glfw",
+      "label": "建窗与换帧"
+    },
+    {
+      "id": "gui-to-imgui",
+      "from": "gui",
+      "to": "imgui",
+      "label": "构建面板"
+    },
+    {
+      "id": "gui-to-opengl",
+      "from": "gui",
+      "to": "opengl",
+      "label": "清屏并提交绘制数据"
+    },
+    {
+      "id": "binary-to-gui",
+      "to": "gui",
+      "label": "加载光场",
+      "from": "binary"
+    },
+    {
+      "id": "gui-to-worker",
+      "to": "worker",
+      "label": "最新深度",
+      "from": "gui"
+    },
+    {
+      "id": "worker-to-gui",
+      "to": "gui",
+      "label": "图像与耗时",
+      "from": "worker"
+    },
+    {
+      "id": "worker-to-refocusing",
+      "to": "refocusing",
+      "label": "调用重聚焦",
+      "from": "worker"
+    }
+  ],
+  "cards": [
+    {
+      "dot": "emerald",
+      "title": "源码范围",
+      "items": [
+        "链接对应 26fda3d。",
+        "D 根据未提交的 GUI 与 Worker 源码绘制。"
+      ]
+    },
+    {
+      "dot": "amber",
+      "title": "预览与交互",
+      "items": [
+        "首次预览同步计算。",
+        "滑块提交最新深度，等待期间保留上次图像。"
+      ]
+    },
+    {
+      "dot": "slate",
+      "title": "D · 已完成",
+      "items": [
+        "用户确认拖动更顺滑。",
+        "模拟拖动后最终纹理与深度 1500 的 CLI 输出一致。"
+      ]
+    }
+  ]
+}
